@@ -435,6 +435,87 @@ __bpf_kfunc void bpf_daisy_simd_64(void *mem, u32 mem__sz)
     );
 }
 
+__bpf_kfunc __aligned(4096) void bpf_daisy_simd_64_aligned(void *mem, u32 mem__sz)
+{
+    char *p = mem;
+
+    if (unlikely(mem__sz < 192))
+        return;
+
+    asm volatile(
+        "vmovdqu32   0(%0), %%zmm0\n\t"
+        "vmovdqu32  64(%0), %%zmm1\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpaddd     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vpxord     %%zmm1, %%zmm0, %%zmm0\n\t"
+        "vmovdqu32  %%zmm0, 128(%0)\n\t"
+        :
+        : "r"(p)
+        : "memory"
+    );
+}
+
 
 __bpf_kfunc_end_defs();
 
@@ -448,6 +529,7 @@ BTF_ID_FLAGS(func, bpf_daisy_simd_40)
 BTF_ID_FLAGS(func, bpf_daisy_simd_48)
 BTF_ID_FLAGS(func, bpf_daisy_simd_56)
 BTF_ID_FLAGS(func, bpf_daisy_simd_64)
+BTF_ID_FLAGS(func, bpf_daisy_simd_64_aligned)
 BTF_KFUNCS_END(daisy_simd_generated_kfunc_ids)
 
 static const struct btf_kfunc_id_set daisy_simd_generated_kfunc_set = {
