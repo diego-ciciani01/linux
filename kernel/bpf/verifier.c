@@ -3951,6 +3951,73 @@ static int check_stack_read_var_off(struct bpf_verifier_env *env, struct bpf_reg
 	return 0;
 }
 
+/*
+ * SIMD registers require every byte of a SIMD stack read to contain initialized
+ * scalar data, independently of the caller's privilegges.
+ *
+ * The caller must have checked the bounds of entire region.
+ */
+
+static int check_simd_stack_read(struct bpf_verifier_env *env,
+                                 struct bpf_reg_state *reg,
+                                 int off, int size)
+{
+    struct bpf_func_state *state = bpf_func(env, reg);
+    s64 start;
+    int i;
+
+    if (!tnum_is_const(reg->var_off)) {
+        verbose(env, "SIMD stack read requires a constant offset\n");
+        return -EACCES;
+    }
+
+    start = (s64)reg->var_off.value + off;
+
+    if (start < -state->allocated_stack ||
+        start >= 0 || size <= 0 || size > -start) {
+        verbose(env, "SIMD stack read outside allocated stack\n");
+        return -EACCES;
+    }
+
+    for (i = 0; i < size; i++) {
+        int slot = -(start + i) - 1;
+        int spi = slot / BPF_REG_SIZE;
+        int byte = slot % BPF_REG_SIZE;
+        struct bpf_stack_state *stack = &state->stack[spi];
+        u8 type = stack->slot_type[byte];
+
+        switch (type) {
+        case STACK_MISC:
+        case STACK_ZERO:
+            break;
+
+        case STACK_SPILL:
+            if (stack->spilled_ptr.type != SCALAR_VALUE) {
+                verbose(env,
+                        "SIMD stack read of spilled non-scalar value at off %lld\n",
+                        start + i);
+                return -EACCES;
+            }
+            break;
+
+        case STACK_INVALID:
+            verbose(env,
+                    "SIMD stack read of uninitialized byte at off %lld\n",
+                    start + i);
+            return -EACCES;
+
+        default:
+            verbose(env,
+                    "SIMD stack read of unsupported slot type %u at off %lld\n",
+                    type, start + i);
+            return -EACCES;
+        }
+    }
+
+    return 0;
+}
+
+
 /* check_stack_read dispatches to check_stack_read_fixed_off or
  * check_stack_read_var_off.
  *
@@ -17448,6 +17515,25 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 			if (err)
 				return err;
 
+			/*
+			 * The scalar stack access helpers require aligned,
+			 * fixed-offset accesses for this SIMD lowering.
+			 */
+			if (!tnum_is_const(reg->var_off)) {
+				verbose(env, "SIMD stack access requires a constant offset\n");
+				return -EACCES;
+			}
+
+			if (((s64)reg->var_off.value + off) % BPF_REG_SIZE) {
+				verbose(env, "SIMD stack access must be 8-byte aligned\n");
+				return -EACCES;
+			}
+
+			if (access_type == BPF_READ) {
+				err = check_simd_stack_read(env, reg, off, simd_size);
+				if (err)
+					return err;
+			}
 			/*
 			 * The regular verifier stack helpers operate on
 			 * scalar-sized slots. Check all eight 8-byte chunks.
