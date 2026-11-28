@@ -51,7 +51,7 @@
 #define BPF_XCHG	(0xe0 | BPF_FETCH)	/* atomic exchange */
 #define BPF_CMPXCHG	(0xf0 | BPF_FETCH)	/* atomic compare-and-write */
 
-#define BPF_SIMD 0xe0   /* custom implementation of AVX-512, with half registers (16) */
+#define BPF_SIMD 0xe0   /* SIMD extension for the BPF instruction set */
 #define BPF_SIMD_MUL3 12
 
 #define BPF_LOAD_ACQ	0x100	/* load-acquire */
@@ -1005,6 +1005,27 @@ enum bpf_cmd {
 	__MAX_BPF_CMD,
 	BPF_COMMON_ATTRS = 1 << 16, /* Indicate carrying syscall common attrs. */
 };
+
+/* SIMD operations. */
+enum bpf_simd_opcode {
+	BPF_SIMD_OP_INVALID         = 0,
+	BPF_SIMD_OP_ADD32           = 1,
+	BPF_SIMD_OP_MUL64           = 2,
+	BPF_SIMD_OP_SHUFFLE32_GROUP4 = 3,
+	BPF_SIMD_OP_XOR             = 4,
+	BPF_SIMD_OP_LOAD            = 5,
+	BPF_SIMD_OP_STORE           = 6,
+	BPF_SIMD_OP_ROL64           = 7,
+	/* Specialized arithmetic extension. */
+	BPF_SIMD_OP_MADD52_LO       = 8,
+	BPF_SIMD_OP_ADD64           = 9,
+	BPF_SIMD_OP_BROADCAST32     = 10,
+	BPF_SIMD_OP_MOV             = 11,
+	BPF_SIMD_OP_MUL64_3         = 12,
+	BPF_SIMD_OP_AND             = 13,
+	__BPF_SIMD_OP_MAX           = 14,
+};
+
 
 enum bpf_map_type {
 	BPF_MAP_TYPE_UNSPEC,

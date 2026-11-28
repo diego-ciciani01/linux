@@ -9,6 +9,7 @@
 #include <linux/types.h>
 #include <linux/slab.h>
 #include <linux/bpf.h>
+#include <linux/bpf_simd.h>
 #include <linux/btf.h>
 #include <linux/bpf_verifier.h>
 #include <linux/filter.h>
@@ -199,7 +200,7 @@ struct bpf_verifier_stack_elem {
 #define BPF_GLOBAL_PERCPU_MA_MAX_SIZE  512
 
 #define BPF_PRIV_STACK_MIN_SIZE		64
-#define BPF_SIMD_MAX_REG 16
+
 
 static int acquire_reference(struct bpf_verifier_env *env, int insn_idx, int parent_id);
 static int release_reference_nomark(struct bpf_verifier_state *state, int id);
@@ -445,13 +446,13 @@ void bpf_mark_subprog_exc_cb(struct bpf_verifier_env *env, int subprog)
 
 static bool is_simd_reg_valid(u32 reg)
 {
-    return reg < BPF_SIMD_MAX_REG;
+    return reg < BPF_SIMD_REG_COUNT;
 }
 
 static bool is_daisy_simd_insn(const struct bpf_insn *insn)
 {
     return BPF_CLASS(insn->code) == BPF_ALU64 &&
-           BPF_OP(insn->code) == 0xe0;
+           BPF_OP(insn->code) == BPF_SIMD;
 }
 
 static bool subprog_is_exc_cb(struct bpf_verifier_env *env, int subprog)
@@ -17375,29 +17376,30 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 
   pr_info("DAISY DEBUG: analizzo insn_idx %d con code %x\n", env->insn_idx, insn->code);
 
-  /* Check first-class SIMD instructions against the path's ZMM state. */
-  if (BPF_CLASS(insn->code) == BPF_ALU64 && BPF_OP(insn->code) == 0xe0){
+  /* Check first-class SIMD instructions against the path's vector register state. */
+  if (BPF_CLASS(insn->code) == BPF_ALU64 && BPF_OP(insn->code) == BPF_SIMD){
     u16 read_mask = 0, write_mask = 0;
 
-    if (insn->dst_reg > 15 || insn->src_reg > 15 ){
-	       verbose(env, "AVX-512 Error: ZMM register out of range (0-15)\n");
+    if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
+        insn->src_reg >= BPF_SIMD_REG_COUNT ){
+	       verbose(env, "SIMD error: vector register out of range (0-15)\n");
         return -EINVAL;
     }
 
     switch (insn->imm) {
-    case 5: /* VMOVDQU32: memory -> ZMM destination */
+    case BPF_SIMD_OP_LOAD: /* Memory -> vector register */
         write_mask = BIT(insn->dst_reg);
         break;
-    case 6: /* VMOVDQU32: ZMM source -> memory */
+    case BPF_SIMD_OP_STORE: /* Vector register -> memory */
         read_mask = BIT(insn->src_reg);
         break;
-    case 3: /* VPSHUFD: ZMM source -> destination */
-    case 7: /* VPROLQ immediate: ZMM source -> destination */
-    case 11: /* VMOVDQU32: ZMM source -> destination */
+    case BPF_SIMD_OP_SHUFFLE32_GROUP4: /* Group-local 32-bit shuffle */
+    case BPF_SIMD_OP_ROL64: /* Rotate each 64-bit lane */
+    case BPF_SIMD_OP_MOV: /* Vector register copy */
         read_mask = BIT(insn->src_reg);
         write_mask = BIT(insn->dst_reg);
         break;
-    case 10: /* VPBROADCASTD: scalar BPF register -> ZMM */
+    case BPF_SIMD_OP_BROADCAST32: /* Broadcast low 32 bits of scalar register */
         if (insn->src_reg >= BPF_REG_FP) {
             verbose(env, "invalid scalar broadcast source R%d\n", insn->src_reg);
             return -EINVAL;
@@ -17411,22 +17413,22 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
         }
         write_mask = BIT(insn->dst_reg);
         break;
-    case 8: /* VPMADD52LUQ: old destination plus two sources */
-    case 12: /* Three-register multiply: two source registers */
-        if (insn->off < 0 || insn->off >= BPF_SIMD_MAX_REG) {
-            verbose(env, "invalid third SIMD source ZMM%d\n", insn->off);
+    case BPF_SIMD_OP_MADD52_LO: /* Specialized 52-bit multiply-accumulate */
+    case BPF_SIMD_OP_MUL64_3: /* Three-register multiply: two source registers */
+        if (insn->off < 0 || insn->off >= BPF_SIMD_REG_COUNT) {
+            verbose(env, "invalid third SIMD source V%d\n", insn->off);
             return -EINVAL;
         }
         read_mask = BIT(insn->src_reg) | BIT(insn->off);
-        if (insn->imm == 8)
+        if (insn->imm == BPF_SIMD_OP_MADD52_LO)
             read_mask |= BIT(insn->dst_reg);
         write_mask = BIT(insn->dst_reg);
         break;
-    case 1: /* VPADDD */
-    case 2: /* VPMULLQ */
-    case 4: /* VPXORD */
-    case 9: /* VPADDQ */
-    case 13: /* VPANDD */
+    case BPF_SIMD_OP_ADD32: /* Modular 32-bit addition */
+    case BPF_SIMD_OP_MUL64: /* Modular 64-bit multiplication */
+    case BPF_SIMD_OP_XOR: /* Bitwise XOR */
+    case BPF_SIMD_OP_ADD64: /* Modular 64-bit addition */
+    case BPF_SIMD_OP_AND: /* Bitwise AND */
         read_mask = BIT(insn->dst_reg) | BIT(insn->src_reg);
         write_mask = BIT(insn->dst_reg);
         break;
@@ -17436,28 +17438,28 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
     }
 
     if ((cur_func(env)->simd_reg_init_mask & read_mask) != read_mask) {
-        verbose(env, "SIMD operation reads uninitialized ZMM registers (required=0x%x initialized=0x%x)\n",
+        verbose(env, "SIMD operation reads uninitialized vector registers (required=0x%x initialized=0x%x)\n",
                 read_mask, cur_func(env)->simd_reg_init_mask);
         return -EACCES;
     }
 
-    if (insn->imm == 5 || insn->imm == 6) {
-	    const int simd_size = 64;
+    if (insn->imm == BPF_SIMD_OP_LOAD || insn->imm == BPF_SIMD_OP_STORE) {
+	    const int simd_size = BPF_SIMD_REG_BYTES;
 
 	    /*
 	     * LOAD:
-	     *   dst = ZMM
+	     *   dst = vector register
 	     *   src = BPF pointer register
 	     *
 	     * STORE:
 	     *   dst = BPF pointer register
-	     *   src = ZMM
+	     *   src = vector register
 	     */
 	    u8 ptr_reg =
-		    (insn->imm == 5) ? insn->src_reg : insn->dst_reg;
+		    (insn->imm == BPF_SIMD_OP_LOAD) ? insn->src_reg : insn->dst_reg;
 
 	    enum bpf_access_type access_type =
-		    (insn->imm == 5) ? BPF_READ : BPF_WRITE;
+		    (insn->imm == BPF_SIMD_OP_LOAD) ? BPF_READ : BPF_WRITE;
 
 	    struct bpf_reg_state *reg;
 	    enum bpf_reg_type type;
@@ -17495,7 +17497,7 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 	     */
 	    if (type_may_be_null(reg->type)) {
 		    verbose(env,
-			    "AVX-512 Error: nullable pointer R%d cannot be dereferenced\n",
+			    "SIMD error: nullable pointer R%d cannot be dereferenced\n",
 			    ptr_reg);
 		    return -EACCES;
 	    }
@@ -17605,7 +17607,7 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 		    if (access_type == BPF_WRITE &&
 			!may_access_direct_pkt_data(env, NULL, access_type)) {
 			    verbose(env,
-				    "AVX-512 Error: cannot write SIMD data into packet\n");
+				    "SIMD error: cannot write SIMD data into packet\n");
 			    return -EACCES;
 		    }
 
@@ -17620,7 +17622,7 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 
 	    default:
 		    verbose(env,
-			    "AVX-512 Error: unsupported memory pointer "
+			    "SIMD error: unsupported memory pointer "
 			    "R%d type=%u base_type=%u\n",
 			    ptr_reg,
 			    reg->type,
@@ -17699,7 +17701,7 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 				err = check_kfunc_call(env, insn, &env->insn_idx);
 			else
 				err = check_helper_call(env, insn, &env->insn_idx);
-			/* Helpers and kfuncs have no defined ZMM preservation ABI. */
+			/* Helpers and kfuncs have no defined SIMD register preservation ABI. */
 			if (err >= 0)
 				cur_func(env)->simd_reg_init_mask = 0;
 			return err;
@@ -18377,7 +18379,7 @@ static int check_alu_fields(struct bpf_verifier_env *env, struct bpf_insn *insn)
 
 		if (insn->dst_reg > 15 || insn->src_reg > 15) {
 			verbose(env,
-				"DAISY V2: ZMM register out of range\n");
+				"SIMD vector register out of range\n");
 			return -EINVAL;
 		}
 
@@ -18563,7 +18565,7 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 	for (i = 0; i < insn_cnt; i++, insn++) {
 		/*
 		 * DAISY SIMD instructions use dst_reg/src_reg as a
-		 * separate SIMD register namespace (ZMM0-ZMM15).
+		 * separate SIMD register namespace (V0-V15).
 		 *
 		 * SIMD_LOAD / SIMD_STORE are special because one side
 		 * still refers to a normal BPF pointer register.
@@ -18575,13 +18577,13 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 				/*
 				 * SIMD LOAD:
 				 *
-				 * dst_reg = ZMM register
+				 * dst_reg = vector register
 				 * src_reg = normal BPF pointer register
 				 */
-			case 5:
-				if (insn->dst_reg >= BPF_SIMD_MAX_REG) {
+			case BPF_SIMD_OP_LOAD:
+				if (insn->dst_reg >= BPF_SIMD_REG_COUNT) {
 					verbose(env,
-						"invalid SIMD destination ZMM%d\n",
+						"invalid SIMD destination V%d\n",
 						insn->dst_reg);
 					return -EINVAL;
 				}
@@ -18599,9 +18601,9 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 				 * SIMD STORE:
 				 *
 				 * dst_reg = normal BPF pointer register
-				 * src_reg = ZMM register
+				 * src_reg = vector register
 				 */
-			case 6:
+			case BPF_SIMD_OP_STORE:
 				if (insn->dst_reg >= MAX_BPF_REG) {
 					verbose(env,
 						"invalid BPF pointer R%d for SIMD store\n",
@@ -18609,20 +18611,20 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 					return -EINVAL;
 				}
 
-				if (insn->src_reg >= BPF_SIMD_MAX_REG) {
+				if (insn->src_reg >= BPF_SIMD_REG_COUNT) {
 					verbose(env,
-						"invalid SIMD source ZMM%d\n",
+						"invalid SIMD source V%d\n",
 						insn->src_reg);
 					return -EINVAL;
 				}
 
 				break;
 
-			case 10: /* scalar BPF register -> ZMM broadcast */
-				if (insn->dst_reg >= BPF_SIMD_MAX_REG ||
+			case BPF_SIMD_OP_BROADCAST32: /* scalar BPF register -> vector register broadcast */
+				if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
 				    insn->src_reg >= BPF_REG_FP) {
 					verbose(env,
-						"invalid SIMD broadcast dst=ZMM%d src=R%d\n",
+						"invalid SIMD broadcast dst=V%d src=R%d\n",
 						insn->dst_reg, insn->src_reg);
 					return -EINVAL;
 				}
@@ -18634,10 +18636,10 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 				 * MOV, MUL, ADD, ROL, SHIFT, ...
 				 */
 			default:
-				if (insn->dst_reg >= BPF_SIMD_MAX_REG ||
-				    insn->src_reg >= BPF_SIMD_MAX_REG) {
+				if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
+				    insn->src_reg >= BPF_SIMD_REG_COUNT) {
 					verbose(env,
-						"invalid SIMD registers dst=ZMM%d src=ZMM%d\n",
+						"invalid SIMD registers dst=V%d src=V%d\n",
 						insn->dst_reg,
 						insn->src_reg);
 					return -EINVAL;
