@@ -10,6 +10,7 @@
 #include <linux/if_vlan.h>
 #include <linux/bitfield.h>
 #include <linux/bpf.h>
+#include <linux/bpf_simd.h>
 #include <linux/bpf_verifier.h>
 #include <linux/memory.h>
 #include <linux/sort.h>
@@ -1790,7 +1791,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 
 	switch(sub_op){
 		/* ---------------------- VPADD ------------------------- */
-	case(1):
+	case BPF_SIMD_OP_ADD32:
 		x86_op = 0xFE;
 		mm = 1; /* map 0F */
 		pp = 1; /* prefix 66 */
@@ -1799,7 +1800,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		v_reg = dst;
 		break;
 		/* --------------------- VPMULLDQ -------------------------- */
-	case(2):
+	case BPF_SIMD_OP_MUL64:
 		x86_op = 0x40;
 		mm = 2; /* 0F 38*/
 		pp = 1; /* prefix 66*/
@@ -1809,7 +1810,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		v_reg = dst;
 		break;
 		/* ------------------------ VPSHUFD --------------------------- */
-	case(3):
+	case BPF_SIMD_OP_SHUFFLE32_GROUP4:
 		x86_op = 0x70;
 		mm = 1;
 		pp = 1;
@@ -1824,7 +1825,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		imm8 = (u8)off;
 		break;
 		/* ---------------------- VPXORD --------------------------- */
-	case(4): /* vpxord */
+	case BPF_SIMD_OP_XOR: /* vpxord */
 		x86_op = 0xEF;
 		mm = 1;        /* map 0F38 */
 		pp = 1;        /* prefix 66 */
@@ -1833,7 +1834,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		v_reg = dst;
 		break;
 		/* --------------- VMOVDQU32 [gpr_src + off] ----------------- */
-	case(5): /* Memory -> ZMM */
+	case BPF_SIMD_OP_LOAD: /* Memory -> ZMM */
 		x86_op = 0x6F;
 		mm = 1;        /* map 0F */
 		pp = 2;        /* prefix F3 */
@@ -1843,7 +1844,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		is_mem = true;
 		break;
 
-	case(6): /* ZMM -> Memory */
+	case BPF_SIMD_OP_STORE: /* ZMM -> Memory */
 		x86_op = 0x7F;
 		mm = 1;        /* map 0F */
 		pp = 2;        /* prefix F3 */
@@ -1853,7 +1854,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		is_mem = true;
 		break;
 		/* ------------------------- VPROLQ ------------------------ */
-	case(7):
+	case BPF_SIMD_OP_ROL64:
 		x86_op = 0x72;
 		mm = 1;        /* map 0F38 */
 		pp = 1;        /* prefix 66 */
@@ -1865,7 +1866,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		imm8 = (u8)off;
 		break;
 		/* -------------------------- VPMADD52LUQ ------------------------ */
-	case(8):
+	case BPF_SIMD_OP_MADD52_LO:
 		x86_op = 0xB4;
 		mm = 2;
 		pp = 1;
@@ -1877,7 +1878,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		rm_val = (u8)off;
 		break;
 		/* --------------------------- VPADDQ ------------------------------- */
-	case(9):
+	case BPF_SIMD_OP_ADD64:
 		x86_op = 0xD4;
 		mm = 1; /* OF */
 		pp = 1; /* 66 */
@@ -1888,7 +1889,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		v_reg = dst;
 		break;
 		/* ----------------------------- VPBROADCASTD ------------------------ */
-	case(10):
+	case BPF_SIMD_OP_BROADCAST32:
 		x86_op = 0x7C;
 		mm = 2;              /* 0F 38 */
 		pp = 1;              /* 66 */
@@ -1901,7 +1902,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 
 		break;
 		/* --------------- VMOVDQU32: zmm_src -> zmm_dst ----------------- */
-	case(11):
+	case BPF_SIMD_OP_MOV:
 		x86_op = 0x6F;
 		mm = 1;        /* map 0F */
 		pp = 2;        /* prefix F3 */
@@ -1913,7 +1914,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		is_mem = false;
 		break;
 
-	case(12):
+	case BPF_SIMD_OP_MUL64_3:
 
 		x86_op = 0x40;
 		mm     = 2;
@@ -1927,7 +1928,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 
 		return 0;
 		/*---------------------------  VPANDD: zmm_dst = zmm_dst & zmm_src -------------- */
-	case 13:
+	case BPF_SIMD_OP_AND:
 		x86_op = 0xDB;
 		mm = 1;       /* map 0F */
 		pp = 1;       /* prefix 66 */
@@ -1949,11 +1950,11 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
   /* ----------------- EVEX P1 --------------- */
 
   bool vvvv_unused =
-	sub_op == 3  ||  /* shuffle */
-	sub_op == 5  ||  /* load */
-	sub_op == 6  ||  /* store */
-	sub_op == 10 ||  /* broadcast */
-	sub_op == 11;    /* register move */
+	sub_op == BPF_SIMD_OP_SHUFFLE32_GROUP4  ||  /* shuffle */
+	sub_op == BPF_SIMD_OP_LOAD  ||  /* load */
+	sub_op == BPF_SIMD_OP_STORE  ||  /* store */
+	sub_op == BPF_SIMD_OP_BROADCAST32 ||  /* broadcast */
+	sub_op == BPF_SIMD_OP_MOV;    /* register move */
 
   u8 vvvv = vvvv_unused ? 0x0Fu : (~v_reg & 0x0Fu);
   /* build the EVEX P1: [ W v v v v 1 p p ]  */
