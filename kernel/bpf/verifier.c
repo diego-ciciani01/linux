@@ -444,16 +444,7 @@ void bpf_mark_subprog_exc_cb(struct bpf_verifier_env *env, int subprog)
 	info->is_exception_cb = true;
 }
 
-static bool is_simd_reg_valid(u32 reg)
-{
-    return reg < BPF_SIMD_REG_COUNT;
-}
 
-static bool is_daisy_simd_insn(const struct bpf_insn *insn)
-{
-    return BPF_CLASS(insn->code) == BPF_ALU64 &&
-           BPF_OP(insn->code) == BPF_SIMD;
-}
 
 static bool subprog_is_exc_cb(struct bpf_verifier_env *env, int subprog)
 {
@@ -18563,99 +18554,24 @@ static int check_and_resolve_insns(struct bpf_verifier_env *env)
 		return err;
 
 	for (i = 0; i < insn_cnt; i++, insn++) {
-		/*
-		 * DAISY SIMD instructions use dst_reg/src_reg as a
-		 * separate SIMD register namespace (V0-V15).
-		 *
-		 * SIMD_LOAD / SIMD_STORE are special because one side
-		 * still refers to a normal BPF pointer register.
-		 */
-		if (is_daisy_simd_insn(insn)) {
+		if (bpf_is_simd_insn(insn)) {
+			struct bpf_simd_reg_access access;
 
-			switch (insn->imm) {
-
-				/*
-				 * SIMD LOAD:
-				 *
-				 * dst_reg = vector register
-				 * src_reg = normal BPF pointer register
-				 */
-			case BPF_SIMD_OP_LOAD:
-				if (insn->dst_reg >= BPF_SIMD_REG_COUNT) {
-					verbose(env,
-						"invalid SIMD destination V%d\n",
-						insn->dst_reg);
-					return -EINVAL;
-				}
-
-				if (insn->src_reg >= MAX_BPF_REG) {
-					verbose(env,
-						"invalid BPF pointer R%d for SIMD load\n",
-						insn->src_reg);
-					return -EINVAL;
-				}
-
-				break;
-
-				/*
-				 * SIMD STORE:
-				 *
-				 * dst_reg = normal BPF pointer register
-				 * src_reg = vector register
-				 */
-			case BPF_SIMD_OP_STORE:
-				if (insn->dst_reg >= MAX_BPF_REG) {
-					verbose(env,
-						"invalid BPF pointer R%d for SIMD store\n",
-						insn->dst_reg);
-					return -EINVAL;
-				}
-
-				if (insn->src_reg >= BPF_SIMD_REG_COUNT) {
-					verbose(env,
-						"invalid SIMD source V%d\n",
-						insn->src_reg);
-					return -EINVAL;
-				}
-
-				break;
-
-			case BPF_SIMD_OP_BROADCAST32: /* scalar BPF register -> vector register broadcast */
-				if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
-				    insn->src_reg >= BPF_REG_FP) {
-					verbose(env,
-						"invalid SIMD broadcast dst=V%d src=R%d\n",
-						insn->dst_reg, insn->src_reg);
-					return -EINVAL;
-				}
-				break;
-
-				/*
-				 * Pure SIMD instructions:
-				 *
-				 * MOV, MUL, ADD, ROL, SHIFT, ...
-				 */
-			default:
-				if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
-				    insn->src_reg >= BPF_SIMD_REG_COUNT) {
-					verbose(env,
-						"invalid SIMD registers dst=V%d src=V%d\n",
-						insn->dst_reg,
-						insn->src_reg);
-					return -EINVAL;
-				}
-
-				break;
+			err = bpf_simd_get_reg_access(insn, &access);
+			if (err) {
+				verbose(env,
+					"invalid SIMD encoding: sub-op=%d dst=%u src=%u off=%d\n",
+					insn->imm, insn->dst_reg,
+					insn->src_reg, insn->off);
+				return err;
 			}
 
 			/*
-			 * IMPORTANT:
-			 *
-			 * Do not run the normal R0-R10 validation below.
+			 * SIMD operands use separate scalar and
+			 * vector register namespaces.
 			 */
 			continue;
 		}
-
 
 		if (insn->dst_reg >= MAX_BPF_REG &&
 		    !is_stack_arg_st(insn) && !is_stack_arg_stx(insn)) {

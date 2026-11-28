@@ -1006,7 +1006,7 @@ enum bpf_cmd {
 	BPF_COMMON_ATTRS = 1 << 16, /* Indicate carrying syscall common attrs. */
 };
 
-/* SIMD operations. */
+/* SIMD operatins. */
 enum bpf_simd_opcode {
 	BPF_SIMD_OP_INVALID         = 0,
 	BPF_SIMD_OP_ADD32           = 1,
@@ -1025,7 +1025,6 @@ enum bpf_simd_opcode {
 	BPF_SIMD_OP_AND             = 13,
 	__BPF_SIMD_OP_MAX           = 14,
 };
-
 
 enum bpf_map_type {
 	BPF_MAP_TYPE_UNSPEC,
