@@ -7,6 +7,7 @@ endif
 CFLAGS_core.o += -Wno-override-init $(cflags-nogcse-yy)
 
 obj-$(CONFIG_BPF_SYSCALL) += syscall.o verifier.o inode.o helpers.o tnum.o cnum.o log.o token.o liveness.o const_fold.o
+obj-$(CONFIG_BPF_SYSCALL) += simd.o
 obj-$(CONFIG_BPF_SYSCALL) += daisy_simd_kfunc.o
 obj-$(CONFIG_BPF_SYSCALL) += daisy_simd_kfunc_generated.o
 obj-$(CONFIG_BPF_SYSCALL) += bpf_iter.o map_iter.o task_iter.o prog_iter.o link_iter.o
@@ -76,3 +77,5 @@ CFLAGS_REMOVE_queue_stack_maps.o = $(CC_FLAGS_FTRACE)
 CFLAGS_REMOVE_lpm_trie.o = $(CC_FLAGS_FTRACE)
 CFLAGS_REMOVE_ringbuf.o = $(CC_FLAGS_FTRACE)
 CFLAGS_REMOVE_rqspinlock.o = $(CC_FLAGS_FTRACE)
+
+obj-$(CONFIG_BPF_SIMD_KUNIT_TEST) += simd_test.o

@@ -102,3 +102,11 @@ config BPF_LSM
 	  If you are unsure how to answer this question, answer N.
 
 endmenu # "BPF subsystem"
+
+config BPF_SIMD_KUNIT_TEST
+	bool "BPF SIMD descriptor KUnit tests"
+	depends on KUNIT=y && BPF_SYSCALL
+	default n
+	help
+	  Run unit tests for the architecture-independent BPF SIMD
+	  instruction descriptors and register access decoder.
