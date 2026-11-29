@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Meta Platforms, Inc. and affiliates. */
 
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 
 /*
  * Forward dataflow analysis to determine constant register values at every
@@ -64,22 +65,8 @@ static void const_reg_xfer(struct bpf_verifier_env *env, struct const_arg_info *
 	u8 opcode = BPF_OP(insn->code) | BPF_SRC(insn->code);
 	int r;
 
-	/*
-	 * DAISY SIMD uses dst_reg/src_reg as a separate ZMM
-	 * namespace (ZMM0-ZMM15), not as scalar BPF registers.
-	 *
-	 * This pass tracks only scalar BPF register constants.
-	 * Current SIMD operations don't modify scalar BPF regs,
-	 * therefore SIMD is an identity transfer here.
-	 *
-	 * MUST happen before indexing ci_out[].
-	 */
-	if (class == BPF_ALU64 &&
-	    BPF_OP(insn->code) == 0xe0) {
-		pr_info("DAISY CONST: skip SIMD sub=%d dst=%u src=%u\n",
-			insn->imm, insn->dst_reg, insn->src_reg);
+	if (bpf_is_simd_insn(insn))
 		return;
-	}
 
 	/*
 	 * Stack argument operations may use special register

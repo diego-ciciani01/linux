@@ -2,6 +2,7 @@
 /* Copyright (c) 2025 Meta Platforms, Inc. and affiliates. */
 
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 #include <linux/btf.h>
 #include <linux/hashtable.h>
 #include <linux/jhash.h>
@@ -1101,7 +1102,7 @@ static void arg_track_xfer(struct bpf_verifier_env *env, struct bpf_insn *insn,
 	int depth = instance->depth;
 	u8 class = BPF_CLASS(insn->code);
 	u8 code = BPF_OP(insn->code);
-	if (class == BPF_ALU64 && code == 0xe0)
+	if (bpf_is_simd_insn(insn))
 		return;
 	
 	struct arg_track *dst = &at_out[insn->dst_reg];
@@ -1356,29 +1357,37 @@ static int record_load_store_access(struct bpf_verifier_env *env,
 		return 0;
 
 
-	/* ---------- DAISY SIMD ---------- */
+	if (bpf_is_simd_insn(insn)) {
+		const struct bpf_simd_insn_desc *desc;
+		struct bpf_simd_reg_access access;
+		bool dst_ptr, src_ptr;
+		int err;
 
-	if (class == BPF_ALU64 &&
-	    BPF_OP(insn->code) == 0xe0) {
+		err = bpf_simd_get_reg_access(insn, &access);
+		if (err)
+			return err;
+		desc = bpf_simd_get_desc(insn->imm);
+		if (!desc)
+			return -EINVAL;
+		if (desc->mem_effect == BPF_SIMD_MEM_NONE)
+			return 0;
 
-		if (insn->imm == 5) {
-			/* SIMD LOAD: read 64 bytes */
-			ptr = &at[insn->src_reg];
-			sz = 64;
-			goto resolve_ptr;
-		}
+		dst_ptr = desc->dst_role == BPF_SIMD_OPERAND_MEM_PTR;
+		src_ptr = desc->src_role == BPF_SIMD_OPERAND_MEM_PTR;
+		if (dst_ptr == src_ptr ||
+		    desc->off_role != BPF_SIMD_OPERAND_MEM_OFFSET ||
+		    desc->mem_size != BPF_SIMD_REG_BYTES ||
+		    (desc->mem_effect != BPF_SIMD_MEM_READ &&
+		     desc->mem_effect != BPF_SIMD_MEM_WRITE))
+			return -EINVAL;
 
-		if (insn->imm == 6) {
-			/* SIMD STORE: write 64 bytes */
-			ptr = &at[insn->dst_reg];
-			sz = -64;
-			goto resolve_ptr;
-		}
-
-		return 0;
+		ptr = &at[dst_ptr ? insn->dst_reg : insn->src_reg];
+		sz = desc->mem_size;
+		if (desc->mem_effect == BPF_SIMD_MEM_WRITE)
+			sz = -sz;
+		goto resolve_ptr;
 	}
 
-	
 	switch (class) {
 	case BPF_LDX:
 		ptr = &at[insn->src_reg];
@@ -2089,7 +2098,7 @@ struct insn_live_regs {
 #define ALL_CALLER_SAVED_REGS ((1u << CALLER_SAVED_REGS) - 1)
 
 /* Compute info->{use,def} fields for the instruction */
-static void compute_insn_live_regs(struct bpf_verifier_env *env,
+static int compute_insn_live_regs(struct bpf_verifier_env *env,
 				   struct bpf_insn *insn,
 				   struct insn_live_regs *info)
 {
@@ -2103,34 +2112,16 @@ static void compute_insn_live_regs(struct bpf_verifier_env *env,
 	u16 def = 0;
 	u16 use = 0xffff;
 
-	if (BPF_CLASS(insn->code) == BPF_ALU64 &&
-	    BPF_OP(insn->code) == 0xe0) {
+	if (bpf_is_simd_insn(insn)) {
+		struct bpf_simd_reg_access access;
+		int err;
 
-	    switch (insn->imm) {
-
-	    case 5: /* SIMD LOAD: zmm_dst <- [BPF src_reg + off] */
-		use = BIT(insn->src_reg);
-		def = 0;
-		break;
-
-	    case 6: /* SIMD STORE: [BPF dst_reg + off] <- zmm_src */
-		use = BIT(insn->dst_reg);
-		def = 0;
-		break;
-
-	    /*
-	     * Tutte le altre SIMD lavorano solo sui registri ZMM.
-	     * dst_reg/src_reg NON sono GPR BPF in questi casi.
-	     */
-	    default:
-		use = 0;
-		def = 0;
-		break;
-	    }
-
-	    info->use = use;
-	    info->def = def;
-	    return;
+		err = bpf_simd_get_reg_access(insn, &access);
+		if (err)
+			return err;
+		info->use = access.scalar_read;
+		info->def = 0;
+		return 0;
 	}
 
 	switch (class) {
@@ -2253,6 +2244,7 @@ static void compute_insn_live_regs(struct bpf_verifier_env *env,
 
 	info->def = def;
 	info->use = use;
+	return 0;
 }
 
 /* Compute may-live registers after each instruction in the program.
@@ -2296,8 +2288,11 @@ int bpf_compute_live_registers(struct bpf_verifier_env *env)
 		goto out;
 	}
 
-	for (i = 0; i < insn_cnt; ++i)
-		compute_insn_live_regs(env, &insns[i], &state[i]);
+	for (i = 0; i < insn_cnt; ++i) {
+		err = compute_insn_live_regs(env, &insns[i], &state[i]);
+		if (err)
+			goto out;
+	}
 
 	/* Forward pass: resolve stack access through FP-derived pointers */
 	err = bpf_compute_subprog_arg_access(env);
