@@ -18313,18 +18313,30 @@ static int check_alu_fields(struct bpf_verifier_env *env, struct bpf_insn *insn)
 		}
 		return 0;
 	case BPF_SIMD: {
+		const struct bpf_simd_insn_desc *desc;
 		struct bpf_simd_reg_access access;
+		u64 caps;
 
 		if (!bpf_is_simd_insn(insn)) {
 			verbose(env, "invalid SIMD instruction encoding\n");
 			return -EINVAL;
 		}
 
-		if (bpf_simd_get_reg_access(insn, &access)) {
+		desc = bpf_simd_get_desc(insn->imm);
+		if (!desc || bpf_simd_get_reg_access(insn, &access)) {
 			verbose(env,
 				"invalid SIMD operands or sub-opcode %d\n",
 				insn->imm);
 			return -EINVAL;
+		}
+
+		caps = bpf_jit_simd_capabilities();
+
+		if ((caps & desc->required_caps) != desc->required_caps) {
+			verbose(env,
+				"unsupported SIMD capability for %s\n",
+				desc->name);
+			return -EOPNOTSUPP;
 		}
 
 		return 0;
@@ -20352,8 +20364,28 @@ skip_full_check:
 								     : false;
 	}
 
-	if (ret == 0)
-		ret = bpf_fixup_call_args(env);
+	if (ret == 0) {
+		bool has_simd = bpf_prog_has_simd(env->prog);
+
+		if (has_simd &&
+		    (!env->prog->jit_requested ||
+		     bpf_prog_is_offloaded(env->prog->aux))) {
+			verbose(env, "SIMD programs require native JIT compilation\n");
+			ret = -EOPNOTSUPP;
+		} else {
+			ret = bpf_fixup_call_args(env);
+		}
+
+		/*
+		 * BPF-to-BPF programs may already have undergone JIT
+		 * compilation during call argument fixups.
+		 */
+		if (!ret && has_simd &&
+		    env->prog->bpf_func && !env->prog->jited) {
+			verbose(env, "SIMD program cannot use interpreter fallback\n");
+			ret = -EOPNOTSUPP;
+		}
+	}
 
 	env->verification_time = ktime_get_ns() - start_time;
 	print_verification_stats(env);

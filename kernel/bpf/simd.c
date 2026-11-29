@@ -219,7 +219,11 @@ int bpf_simd_get_reg_access(const struct bpf_insn *insn,
 	struct bpf_simd_reg_access tmp = {};
 	int err;
 
-	if (!bpf_is_simd_insn(insn))
+	/*
+	 * SIMD operands are described by the sub-opcode metadata.
+	 * The BPF_SRC bit is reserved and must be zero.
+	 */
+	if (insn->code != (BPF_ALU64 | BPF_SIMD | BPF_K))
 		return -EINVAL;
 
 	desc = bpf_simd_get_desc(insn->imm);

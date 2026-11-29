@@ -1775,7 +1775,7 @@ static u8 *emit_fpu_end(u8 *prog)
 /* emit simd istruction for EVEX,
    this bytecode is used to extend the byte of x86 to the vector operations (AVX-512)
 */
-static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog)
+static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *prog)
 {
 	u8 evex_p0, evex_p1, evex_p2;
 	u8 x86_op;
@@ -1925,8 +1925,6 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		rm_val  = off & 0xf; /* ModRM.r/m       : source2 */
 
 		break;
-
-		return 0;
 		/*---------------------------  VPANDD: zmm_dst = zmm_dst & zmm_src -------------- */
 	case BPF_SIMD_OP_AND:
 		x86_op = 0xDB;
@@ -1939,7 +1937,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, u8 sub_op, s16 off, u8 *prog
 		v_reg = dst;
 		break;
 	default:
-		return prog;
+		return NULL;
 	}
 
   /* build EVEX */
@@ -2052,7 +2050,7 @@ static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *
 	}
 	bool has_simd = false;
 	for (int _i = 0; _i < insn_cnt; _i++) {
-		if (bpf_prog->insnsi[_i].code == 0xe7) {
+		if (bpf_is_simd_insn(&bpf_prog->insnsi[_i])) {
 			has_simd = true;
 			break;
 		}
@@ -2209,7 +2207,26 @@ static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *
 		  s16 off = insn->off;
 
 		  /* invoke the dynamic emitter */
-	      prog = emit_simd_alu(insn->code, dst_reg, src_reg, sub_op, off,  prog);
+	      {
+			  const struct bpf_simd_insn_desc *desc;
+			  struct bpf_simd_reg_access access;
+			  u64 caps;
+
+			  desc = bpf_simd_get_desc(insn->imm);
+			  if (!desc ||
+			      bpf_simd_get_reg_access(insn, &access))
+				  return -EINVAL;
+
+			  caps = bpf_jit_simd_capabilities();
+			  if ((caps & desc->required_caps) !=
+			      desc->required_caps)
+				  return -EOPNOTSUPP;
+		  }
+
+		  prog = emit_simd_alu(insn->code, dst_reg, src_reg,
+				  sub_op, off, prog);
+		  if (!prog)
+			  return -EOPNOTSUPP;
 		  break;
 		 }
 		case BPF_ALU64 | BPF_MOV | BPF_X:
@@ -4502,6 +4519,26 @@ out_priv_stack:
 	}
 
 	return prog;
+}
+
+/*
+ * SIMD ISA capabilities supported by the x86 backend and CPU.
+ * Execution-context eligibility is handled separately.
+ */
+u64 bpf_jit_simd_capabilities(void)
+{
+	u64 caps = 0;
+
+	if (!cpu_feature_enabled(X86_FEATURE_AVX512F) ||
+	    !cpu_feature_enabled(X86_FEATURE_AVX512DQ))
+		return 0;
+
+	caps |= BPF_SIMD_CAP_BASE;
+
+	if (cpu_feature_enabled(X86_FEATURE_AVX512IFMA))
+		caps |= BPF_SIMD_CAP_MADD52;
+
+	return caps;
 }
 
 bool bpf_jit_supports_kfunc_call(void)

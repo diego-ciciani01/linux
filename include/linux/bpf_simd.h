@@ -108,4 +108,10 @@ bpf_simd_get_desc(s32 sub_op);
 int bpf_simd_get_reg_access(const struct bpf_insn *insn,
 			   struct bpf_simd_reg_access *access);
 
+u64 bpf_jit_simd_capabilities(void);
+
+struct bpf_prog;
+
+bool bpf_prog_has_simd(const struct bpf_prog *prog);
+
 #endif

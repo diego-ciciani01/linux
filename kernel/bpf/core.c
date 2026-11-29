@@ -19,6 +19,7 @@
 
 #include <uapi/linux/btf.h>
 #include <linux/filter.h>
+#include <linux/bpf_simd.h>
 #include <linux/skbuff.h>
 #include <linux/vmalloc.h>
 #include <linux/prandom.h>
@@ -2629,13 +2630,39 @@ out_restore:
 	return prog;
 }
 
+/*
+ * SIMD instructions require native compilation.
+ */
+bool bpf_prog_has_simd(const struct bpf_prog *prog)
+{
+	u32 i;
+
+	for (i = 0; i < prog->len; i++) {
+		const struct bpf_insn *insn = &prog->insnsi[i];
+
+		if (bpf_is_simd_insn(insn))
+			return true;
+
+		if (insn->code == (BPF_LD | BPF_DW | BPF_IMM))
+			i++;
+	}
+
+	return false;
+}
+
 struct bpf_prog *__bpf_prog_select_runtime(struct bpf_verifier_env *env, struct bpf_prog *fp,
 					   int *err)
 {
 	/* In case of BPF to BPF calls, verifier did all the prep
 	 * work with regards to JITing, etc.
 	 */
-	bool jit_needed = false;
+	bool has_simd = bpf_prog_has_simd(fp);
+	bool jit_needed = has_simd;
+
+	if (has_simd && bpf_prog_is_offloaded(fp->aux)) {
+		*err = -EOPNOTSUPP;
+		return fp;
+	}
 
 	if (fp->bpf_func)
 		goto finalize;
@@ -2671,6 +2698,11 @@ struct bpf_prog *__bpf_prog_select_runtime(struct bpf_verifier_env *env, struct 
 	}
 
 finalize:
+	if (has_simd && !fp->jited) {
+		*err = -EOPNOTSUPP;
+		return fp;
+	}
+
 	*err = bpf_prog_lock_ro(fp);
 	if (*err)
 		return fp;
@@ -3212,6 +3244,11 @@ bool __weak bpf_helper_changes_pkt_data(enum bpf_func_id func_id)
  * you don't override this. JITs that don't want these extra insns can detect
  * them using insn_is_zext.
  */
+u64 __weak bpf_jit_simd_capabilities(void)
+{
+	return 0;
+}
+
 bool __weak bpf_jit_needs_zext(void)
 {
 	return false;
