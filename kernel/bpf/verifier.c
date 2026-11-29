@@ -12977,13 +12977,6 @@ static int check_kfunc_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 	struct btf *desc_btf;
 	int id;
 
-
-	pr_info("DAISY KFUNC ENTER: R6 type=%u base=%u value=%llu mask=%llu\n",
-		regs[BPF_REG_6].type,
-		base_type(regs[BPF_REG_6].type),
-		regs[BPF_REG_6].var_off.value,
-		regs[BPF_REG_6].var_off.mask);
-
 	/* skip for now, but return error when we find this in fixup_kfunc_call */
 	if (!insn->imm)
 		return 0;
@@ -13174,24 +13167,12 @@ static int check_kfunc_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 		}
 	}
 
-
-	pr_info("DAISY KFUNC PRE-CLEAR: R6 type=%u value=%llu mask=%llu\n",
-        regs[BPF_REG_6].type,
-        regs[BPF_REG_6].var_off.value,
-        regs[BPF_REG_6].var_off.mask);
-
 	for (i = 0; i < CALLER_SAVED_REGS; i++) {
 		u32 regno = caller_saved[i];
 
 		bpf_mark_reg_not_init(env, &regs[regno]);
 		regs[regno].subreg_def = DEF_NOT_SUBREG;
 	}
-
-
-	pr_info("DAISY KFUNC POST-CLEAR: R6 type=%u value=%llu mask=%llu\n",
-        regs[BPF_REG_6].type,
-        regs[BPF_REG_6].var_off.value,
-        regs[BPF_REG_6].var_off.mask);
 
 	invalidate_outgoing_stack_args(env, cur_func(env));
 
@@ -13360,15 +13341,6 @@ static int check_kfunc_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 
 	if (bpf_is_throw_kfunc(insn))
 		return process_bpf_exit_full(env, NULL, true);
-
-
-
-	pr_info("DAISY KFUNC EXIT: R6 type=%u value=%llu mask=%llu\n",
-        regs[BPF_REG_6].type,
-        regs[BPF_REG_6].var_off.value,
-        regs[BPF_REG_6].var_off.mask);
-
-
 
 	return 0;
 }
@@ -17344,118 +17316,110 @@ static int check_indirect_jump(struct bpf_verifier_env *env, struct bpf_insn *in
 	return INSN_IDX_UPDATED;
 }
 
+/*
+ * Verify scalar operands using the existing scalar abstract state.
+ * Memory pointer operands are checked by the memory access path.
+ */
+static int check_simd_scalar_operand(struct bpf_verifier_env *env,
+				    u8 role, s32 regno)
+{
+	int err;
+
+	if (role != BPF_SIMD_OPERAND_SCALAR_READ)
+		return 0;
+
+	if (regno < 0 || regno >= BPF_REG_FP)
+		return -EINVAL;
+
+	err = check_reg_arg(env, regno, SRC_OP);
+	if (err)
+		return err;
+
+	if (cur_regs(env)[regno].type != SCALAR_VALUE) {
+		verbose(env, "SIMD source R%d must be scalar\n", regno);
+		return -EACCES;
+	}
+
+	return 0;
+}
+
 static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 {
   int err;
   struct bpf_insn *insn = &env->prog->insnsi[env->insn_idx];
   u8 class = BPF_CLASS(insn->code);
 
+  /* Verify SIMD instructions using abstract instruction effects. */
+  if (bpf_is_simd_insn(insn)) {
+	const struct bpf_simd_insn_desc *desc;
+	struct bpf_simd_reg_access access;
+	u16 read_mask, write_mask;
 
-   if (env->insn_idx >= 210 && env->insn_idx <= 240) {
-        struct bpf_reg_state *r6 = &cur_regs(env)[BPF_REG_6];
+	desc = bpf_simd_get_desc(insn->imm);
+	if (!desc) {
+		verbose(env, "unsupported SIMD sub-operation %d\n",
+			insn->imm);
+		return -EINVAL;
+	}
 
-        pr_info("DAISY TRACE idx=%d R6 type=%u base=%u "
-                "var.value=%llu var.mask=%llu\n",
-                env->insn_idx,
-                r6->type,
-                base_type(r6->type),
-                r6->var_off.value,
-                r6->var_off.mask);
-   }
+	err = bpf_simd_get_reg_access(insn, &access);
+	if (err) {
+		verbose(env, "invalid SIMD operands for %s\n",
+			desc->name);
+		return err;
+	}
 
+	err = check_simd_scalar_operand(env, desc->dst_role,
+					insn->dst_reg);
+	if (err)
+		return err;
 
+	err = check_simd_scalar_operand(env, desc->src_role,
+					insn->src_reg);
+	if (err)
+		return err;
 
-  pr_info("DAISY DEBUG: analizzo insn_idx %d con code %x\n", env->insn_idx, insn->code);
+	err = check_simd_scalar_operand(env, desc->off_role,
+					insn->off);
+	if (err)
+		return err;
 
-  /* Check first-class SIMD instructions against the path's vector register state. */
-  if (BPF_CLASS(insn->code) == BPF_ALU64 && BPF_OP(insn->code) == BPF_SIMD){
-    u16 read_mask = 0, write_mask = 0;
+	read_mask = access.vector_read;
+	write_mask = access.vector_write;
 
-    if (insn->dst_reg >= BPF_SIMD_REG_COUNT ||
-        insn->src_reg >= BPF_SIMD_REG_COUNT ){
-	       verbose(env, "SIMD error: vector register out of range (0-15)\n");
-        return -EINVAL;
-    }
-
-    switch (insn->imm) {
-    case BPF_SIMD_OP_LOAD: /* Memory -> vector register */
-        write_mask = BIT(insn->dst_reg);
-        break;
-    case BPF_SIMD_OP_STORE: /* Vector register -> memory */
-        read_mask = BIT(insn->src_reg);
-        break;
-    case BPF_SIMD_OP_SHUFFLE32_GROUP4: /* Group-local 32-bit shuffle */
-    case BPF_SIMD_OP_ROL64: /* Rotate each 64-bit lane */
-    case BPF_SIMD_OP_MOV: /* Vector register copy */
-        read_mask = BIT(insn->src_reg);
-        write_mask = BIT(insn->dst_reg);
-        break;
-    case BPF_SIMD_OP_BROADCAST32: /* Broadcast low 32 bits of scalar register */
-        if (insn->src_reg >= BPF_REG_FP) {
-            verbose(env, "invalid scalar broadcast source R%d\n", insn->src_reg);
-            return -EINVAL;
-        }
-        err = check_reg_arg(env, insn->src_reg, SRC_OP);
-        if (err)
-            return err;
-        if (cur_regs(env)[insn->src_reg].type != SCALAR_VALUE) {
-            verbose(env, "SIMD broadcast source R%d must be scalar\n", insn->src_reg);
-            return -EACCES;
-        }
-        write_mask = BIT(insn->dst_reg);
-        break;
-    case BPF_SIMD_OP_MADD52_LO: /* Specialized 52-bit multiply-accumulate */
-    case BPF_SIMD_OP_MUL64_3: /* Three-register multiply: two source registers */
-        if (insn->off < 0 || insn->off >= BPF_SIMD_REG_COUNT) {
-            verbose(env, "invalid third SIMD source V%d\n", insn->off);
-            return -EINVAL;
-        }
-        read_mask = BIT(insn->src_reg) | BIT(insn->off);
-        if (insn->imm == BPF_SIMD_OP_MADD52_LO)
-            read_mask |= BIT(insn->dst_reg);
-        write_mask = BIT(insn->dst_reg);
-        break;
-    case BPF_SIMD_OP_ADD32: /* Modular 32-bit addition */
-    case BPF_SIMD_OP_MUL64: /* Modular 64-bit multiplication */
-    case BPF_SIMD_OP_XOR: /* Bitwise XOR */
-    case BPF_SIMD_OP_ADD64: /* Modular 64-bit addition */
-    case BPF_SIMD_OP_AND: /* Bitwise AND */
-        read_mask = BIT(insn->dst_reg) | BIT(insn->src_reg);
-        write_mask = BIT(insn->dst_reg);
-        break;
-    default:
-        verbose(env, "unsupported SIMD sub-operation %d\n", insn->imm);
-        return -EINVAL;
-    }
-
-    if ((cur_func(env)->simd_reg_init_mask & read_mask) != read_mask) {
+	if ((cur_func(env)->simd_reg_init_mask & read_mask) != read_mask) {
         verbose(env, "SIMD operation reads uninitialized vector registers (required=0x%x initialized=0x%x)\n",
                 read_mask, cur_func(env)->simd_reg_init_mask);
         return -EACCES;
     }
 
-    if (insn->imm == BPF_SIMD_OP_LOAD || insn->imm == BPF_SIMD_OP_STORE) {
-	    const int simd_size = BPF_SIMD_REG_BYTES;
-
-	    /*
-	     * LOAD:
-	     *   dst = vector register
-	     *   src = BPF pointer register
-	     *
-	     * STORE:
-	     *   dst = BPF pointer register
-	     *   src = vector register
-	     */
-	    u8 ptr_reg =
-		    (insn->imm == BPF_SIMD_OP_LOAD) ? insn->src_reg : insn->dst_reg;
-
+    if (desc->mem_effect != BPF_SIMD_MEM_NONE) {
+	    const int simd_size = desc->mem_size;
+	    bool dst_ptr = desc->dst_role == BPF_SIMD_OPERAND_MEM_PTR;
+	    bool src_ptr = desc->src_role == BPF_SIMD_OPERAND_MEM_PTR;
+	    u8 ptr_reg = dst_ptr ? insn->dst_reg : insn->src_reg;
 	    enum bpf_access_type access_type =
-		    (insn->imm == BPF_SIMD_OP_LOAD) ? BPF_READ : BPF_WRITE;
+		    desc->mem_effect == BPF_SIMD_MEM_READ ?
+		    BPF_READ : BPF_WRITE;
 
 	    struct bpf_reg_state *reg;
 	    enum bpf_reg_type type;
 	    argno_t argno;
 	    int off = insn->off;
+
+	    /*
+	     * The current abstract model supports full-width
+	     * vector accesses with exactly one scalar base pointer.
+	     */
+	    if (dst_ptr == src_ptr ||
+		desc->off_role != BPF_SIMD_OPERAND_MEM_OFFSET ||
+		simd_size != BPF_SIMD_REG_BYTES ||
+		(desc->mem_effect != BPF_SIMD_MEM_READ &&
+		 desc->mem_effect != BPF_SIMD_MEM_WRITE)) {
+		    verbose(env, "invalid SIMD memory descriptor for %s\n",
+			    desc->name);
+		    return -EINVAL;
+	    }
 
 	    /*
 	     * ptr_reg is always READ by the instruction:
@@ -17468,20 +17432,6 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 	    reg = &cur_regs(env)[ptr_reg];
 	    type = base_type(reg->type);
 	    argno = argno_from_reg(ptr_reg);
-
-	    verbose(env,
-		    "DAISY SIMD MEM: imm=%d ptr_reg=R%d "
-		    "raw_type=%u base_type=%u "
-		    "var_off.value=%llu var_off.mask=%llu "
-		    "insn_off=%d access=%s\n",
-		    insn->imm,
-		    ptr_reg,
-		    reg->type,
-		    type,
-		    reg->var_off.value,
-		    reg->var_off.mask,
-		    off,
-		    access_type == BPF_READ ? "READ" : "WRITE");
 
 	    /*
 	     * Do not silently accept nullable pointers.
@@ -18362,26 +18312,23 @@ static int check_alu_fields(struct bpf_verifier_env *env, struct bpf_insn *insn)
 			return -EINVAL;
 		}
 		return 0;
-	case 0xe0:
-		pr_info("DAISY SIMD CHECK V2: imm=%d dst=%u src=%u\n",
-			insn->imm,
-			insn->dst_reg,
-			insn->src_reg);
+	case BPF_SIMD: {
+		struct bpf_simd_reg_access access;
 
-		if (insn->dst_reg > 15 || insn->src_reg > 15) {
-			verbose(env,
-				"SIMD vector register out of range\n");
+		if (!bpf_is_simd_insn(insn)) {
+			verbose(env, "invalid SIMD instruction encoding\n");
 			return -EINVAL;
 		}
 
-		if (class != BPF_ALU64 || insn->imm < 1 || insn->imm > 13) {
+		if (bpf_simd_get_reg_access(insn, &access)) {
 			verbose(env,
-				"DAISY V2: SIMD sub-op %d invalid, max=13\n",
+				"invalid SIMD operands or sub-opcode %d\n",
 				insn->imm);
 			return -EINVAL;
 		}
 
 		return 0;
+	}
 	case BPF_TIME:
 	        if (BPF_SRC(insn->code) != BPF_K ||
 		    class != BPF_ALU64 ||
