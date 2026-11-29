@@ -3,6 +3,7 @@
 #include <linux/bpf.h>
 #include <linux/btf.h>
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 #include <linux/filter.h>
 #include <linux/vmalloc.h>
 #include <linux/bsearch.h>
@@ -1381,7 +1382,15 @@ int bpf_fixup_call_args(struct bpf_verifier_env *env)
 	bool has_kfunc_call = bpf_prog_has_kfunc_call(prog);
 	int depth;
 #endif
+	bool has_simd = bpf_prog_has_simd(env->prog);
 	int i, err = 0;
+
+	if (has_simd &&
+	    (!env->prog->jit_requested ||
+	     bpf_prog_is_offloaded(env->prog->aux))) {
+		verbose(env, "SIMD programs require native JIT compilation\n");
+		return -EOPNOTSUPP;
+	}
 
 	for (i = 0; i < env->subprog_cnt; i++) {
 		struct bpf_subprog_info *subprog = &env->subprog_info[i];
@@ -1400,7 +1409,7 @@ int bpf_fixup_call_args(struct bpf_verifier_env *env)
 		err = bpf_jit_subprogs(env);
 		if (err == 0)
 			return 0;
-		if (err == -EFAULT)
+		if (err == -EFAULT || has_simd)
 			return err;
 	}
 #ifndef CONFIG_BPF_JIT_ALWAYS_ON

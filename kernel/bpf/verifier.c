@@ -20364,28 +20364,8 @@ skip_full_check:
 								     : false;
 	}
 
-	if (ret == 0) {
-		bool has_simd = bpf_prog_has_simd(env->prog);
-
-		if (has_simd &&
-		    (!env->prog->jit_requested ||
-		     bpf_prog_is_offloaded(env->prog->aux))) {
-			verbose(env, "SIMD programs require native JIT compilation\n");
-			ret = -EOPNOTSUPP;
-		} else {
-			ret = bpf_fixup_call_args(env);
-		}
-
-		/*
-		 * BPF-to-BPF programs may already have undergone JIT
-		 * compilation during call argument fixups.
-		 */
-		if (!ret && has_simd &&
-		    env->prog->bpf_func && !env->prog->jited) {
-			verbose(env, "SIMD program cannot use interpreter fallback\n");
-			ret = -EOPNOTSUPP;
-		}
-	}
+	if (ret == 0)
+		ret = bpf_fixup_call_args(env);
 
 	env->verification_time = ktime_get_ns() - start_time;
 	print_verification_stats(env);
