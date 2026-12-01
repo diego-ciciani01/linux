@@ -20364,6 +20364,10 @@ skip_full_check:
 								     : false;
 	}
 
+	/* Record the SIMD requirement before splitting/JITing subprogs. */
+	if (ret == 0)
+		env->prog->aux->uses_simd = bpf_prog_has_simd(env->prog);
+
 	if (ret == 0)
 		ret = bpf_fixup_call_args(env);
 

@@ -1780,6 +1780,8 @@ struct bpf_prog_aux {
 	bool priv_stack_requested;
 	bool changes_pkt_data;
 	bool might_sleep;
+	/* Program-wide SIMD execution requirement. */
+	bool uses_simd;
 	bool kprobe_write_ctx;
 	struct {
 		s32 keyring_serial;
