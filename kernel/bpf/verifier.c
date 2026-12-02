@@ -20365,8 +20365,16 @@ skip_full_check:
 	}
 
 	/* Record the SIMD requirement before splitting/JITing subprogs. */
-	if (ret == 0)
+	if (ret == 0) {
 		env->prog->aux->uses_simd = bpf_prog_has_simd(env->prog);
+
+		/* The initial SIMD runtime targets native XDP. */
+		if (env->prog->aux->uses_simd &&
+		    env->prog->type != BPF_PROG_TYPE_XDP) {
+			verbose(env, "SIMD is currently supported only for XDP programs\n");
+			ret = -EOPNOTSUPP;
+		}
+	}
 
 	if (ret == 0)
 		ret = bpf_fixup_call_args(env);

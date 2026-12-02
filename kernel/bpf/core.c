@@ -2526,6 +2526,13 @@ err:
 
 bool bpf_prog_map_compatible(struct bpf_map *map, const struct bpf_prog *fp)
 {
+	/*
+	 * SIMD programs currently require an authorized native XDP
+	 * execution scope. Program maps may bypass that scope.
+	 */
+	if (fp->aux->uses_simd)
+		return false;
+
 	/* XDP programs inserted into maps are not guaranteed to run on
 	 * a particular netdev (and can run outside driver context entirely
 	 * in the case of devmap and cpumap). Until device checks
