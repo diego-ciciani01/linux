@@ -55,6 +55,15 @@ config BPF_JIT
 	  /proc/sys/net/core/bpf_jit_harden   (optional)
 	  /proc/sys/net/core/bpf_jit_kallsyms (optional)
 
+config BPF_SIMD_CONTEXT
+	bool "BPF SIMD context management"
+	depends on BPF_SYSCALL && BPF_JIT && NET
+	depends on X86_64 && !PREEMPT_RT
+	default y
+	help
+	  Enable experimental SIMD context management for BPF.
+	  The initial runtime targets native XDP in ordinary NAPI.
+
 config BPF_JIT_ALWAYS_ON
 	bool "Permanently enable BPF JIT and remove BPF interpreter"
 	depends on BPF_SYSCALL && HAVE_EBPF_JIT && BPF_JIT

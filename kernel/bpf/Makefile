@@ -8,6 +8,7 @@ CFLAGS_core.o += -Wno-override-init $(cflags-nogcse-yy)
 
 obj-$(CONFIG_BPF_SYSCALL) += syscall.o verifier.o inode.o helpers.o tnum.o cnum.o log.o token.o liveness.o const_fold.o
 obj-$(CONFIG_BPF_SYSCALL) += simd.o
+obj-$(CONFIG_BPF_SIMD_CONTEXT) += simd_context.o
 obj-$(CONFIG_BPF_SYSCALL) += daisy_simd_kfunc.o
 obj-$(CONFIG_BPF_SYSCALL) += daisy_simd_kfunc_generated.o
 obj-$(CONFIG_BPF_SYSCALL) += bpf_iter.o map_iter.o task_iter.o prog_iter.o link_iter.o
