@@ -96,9 +96,9 @@ __bpf_kfunc void bpf_daisy_andxor512(void *mem, u32 mem__sz)
 __bpf_kfunc_end_defs();
 
 BTF_KFUNCS_START(daisy_simd_kfunc_set)
-BTF_ID_FLAGS(func, bpf_daisy_simd)
-BTF_ID_FLAGS(func, bpf_daisy_and512)
-BTF_ID_FLAGS(func, bpf_daisy_andxor512)
+BTF_ID_FLAGS(func, bpf_daisy_simd, KF_SIMD_CONTEXT)
+BTF_ID_FLAGS(func, bpf_daisy_and512, KF_SIMD_CONTEXT)
+BTF_ID_FLAGS(func, bpf_daisy_andxor512, KF_SIMD_CONTEXT)
 BTF_KFUNCS_END(daisy_simd_kfunc_set)
 
 static const struct btf_kfunc_id_set daisy_simd_kfuncs = {

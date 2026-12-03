@@ -1351,6 +1351,10 @@ int bpf_prog_test_run_xdp(struct bpf_prog *prog, const union bpf_attr *kattr,
 	struct xdp_md *ctx;
 	void *data;
     //kernel_fpu_begin();
+	/* Test-run does not provide an authorized SIMD scope. */
+	if (prog->aux->requires_simd_context)
+		return -EOPNOTSUPP;
+
 	if (prog->expected_attach_type == BPF_XDP_DEVMAP ||
 	    prog->expected_attach_type == BPF_XDP_CPUMAP)
 		return -EINVAL;

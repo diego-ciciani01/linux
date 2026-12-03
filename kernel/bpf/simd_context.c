@@ -17,11 +17,13 @@ bool bpf_simd_scope_enter(const struct napi_struct *napi)
 
 	ctx = this_cpu_ptr(&bpf_simd_ctx);
 
-	/* Nested scopes are not supported by this prototype. */
-	if (unlikely(ctx->scope || ctx->active || ctx->executing))
+	if (unlikely(ctx->scope || ctx->active ||
+		     ctx->executing))
 		return false;
 
 	ctx->scope = napi;
+	ctx->active = false;
+	ctx->executing = false;
 
 	return true;
 }

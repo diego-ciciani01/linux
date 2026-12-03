@@ -1300,6 +1300,13 @@ static int bpf_jit_blind_insn(const struct bpf_insn *from,
 	u32 imm_rnd = get_random_u32();
 	s16 off;
 
+	/*
+	 * SIMD immediates encode ISA suboperations rather
+	 * than scalar constants. Do not blind them.
+	 */
+	if (bpf_is_simd_insn(from))
+		return 0;
+
 	BUILD_BUG_ON(BPF_REG_PARAMS + 2 != MAX_BPF_JIT_REG);
 	BUILD_BUG_ON(BPF_REG_AX + 1 != MAX_BPF_JIT_REG);
 
@@ -1353,7 +1360,6 @@ static int bpf_jit_blind_insn(const struct bpf_insn *from,
 	case BPF_ALU64 | BPF_MUL | BPF_K:
 	case BPF_ALU64 | BPF_MOV | BPF_K:
 	case BPF_ALU64 | BPF_DIV | BPF_K:
-    case BPF_ALU64 | BPF_SIMD | BPF_K:
     case BPF_ALU64 | BPF_MOD | BPF_K:
 	case BPF_ALU64 | BPF_TIME | BPF_K:
 		*to++ = BPF_ALU64_IMM(BPF_MOV, BPF_REG_AX, imm_rnd ^ from->imm);
@@ -2530,7 +2536,7 @@ bool bpf_prog_map_compatible(struct bpf_map *map, const struct bpf_prog *fp)
 	 * SIMD programs currently require an authorized native XDP
 	 * execution scope. Program maps may bypass that scope.
 	 */
-	if (fp->aux->uses_simd)
+	if (fp->aux->requires_simd_context)
 		return false;
 
 	/* XDP programs inserted into maps are not guaranteed to run on

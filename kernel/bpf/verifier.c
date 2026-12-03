@@ -2674,6 +2674,9 @@ static int fetch_kfunc_meta(struct bpf_verifier_env *env,
 	kfunc->proto = func_proto;
 	kfunc->flags = kfunc_flags;
 
+	if (kfunc_flags && (*kfunc_flags & KF_SIMD_CONTEXT))
+		env->prog->aux->requires_simd_context = true;
+
 	return 0;
 }
 
@@ -19354,6 +19357,16 @@ int bpf_check_attach_target(struct bpf_verifier_log *log,
 		bool tgt_changes_pkt_data;
 		bool tgt_might_sleep;
 
+		/*
+		 * Keep SIMD-dependent programs outside the initial
+		 * extension and tracing attachment model.
+		 */
+		if (aux->requires_simd_context) {
+			bpf_log(log,
+				"Attachment to SIMD programs is not supported\n");
+			return -EOPNOTSUPP;
+		}
+
 		if (bpf_prog_is_dev_bound(prog->aux) &&
 		    !bpf_prog_dev_bound_match(prog, tgt_prog)) {
 			bpf_log(log, "Target program bound device mismatch");
@@ -20268,6 +20281,16 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	if (ret < 0)
 		goto skip_full_check;
 
+	/*
+	 * Preserve the program-wide SIMD requirement before
+	 * verifier transformations can modify the bytecode.
+	 */
+	env->prog->aux->uses_simd |=
+		bpf_prog_has_simd(env->prog);
+
+	env->prog->aux->requires_simd_context |=
+		env->prog->aux->uses_simd;
+
 	if (bpf_prog_is_offloaded(env->prog->aux)) {
 		ret = bpf_prog_offload_verifier_prep(env->prog);
 		if (ret)
@@ -20332,6 +20355,25 @@ skip_full_check:
 	if (ret == 0)
 		ret = check_max_stack_depth(env);
 
+	/*
+	 * Callback execution is outside the initial SIMD
+	 * runtime model. Direct BPF-to-BPF calls are allowed.
+	 */
+	if (ret == 0 &&
+	    env->prog->aux->requires_simd_context) {
+		int i;
+
+		for (i = 0; i < env->subprog_cnt; i++) {
+			if (env->subprog_info[i].is_cb ||
+			    env->subprog_info[i].is_async_cb) {
+				verbose(env,
+					"Callbacks are not supported in SIMD programs\n");
+				ret = -EOPNOTSUPP;
+				break;
+			}
+		}
+	}
+
 	/* instruction rewrites happen after this point */
 	if (ret == 0)
 		ret = bpf_optimize_bpf_loop(env);
@@ -20366,10 +20408,29 @@ skip_full_check:
 
 	/* Record the SIMD requirement before splitting/JITing subprogs. */
 	if (ret == 0) {
-		env->prog->aux->uses_simd = bpf_prog_has_simd(env->prog);
+		env->prog->aux->uses_simd |= bpf_prog_has_simd(env->prog);
+		env->prog->aux->requires_simd_context |=
+			env->prog->aux->uses_simd;
+
+		if (env->prog->aux->requires_simd_context &&
+		    (!IS_ENABLED(CONFIG_BPF_SIMD_CONTEXT) ||
+		     !(bpf_jit_simd_capabilities() & BPF_SIMD_CAP_BASE))) {
+			verbose(env, "SIMD execution context is not supported\n");
+			ret = -EOPNOTSUPP;
+		}
+
+		/*
+		 * Tail calls are outside the initial SIMD execution
+		 * model. Ordinary BPF-to-BPF calls remain supported.
+		 */
+		if (env->prog->aux->requires_simd_context &&
+		    env->prog->aux->tail_call_reachable) {
+			verbose(env, "Tail calls are not supported in SIMD programs\n");
+			ret = -EOPNOTSUPP;
+		}
 
 		/* The initial SIMD runtime targets native XDP. */
-		if (env->prog->aux->uses_simd &&
+		if (env->prog->aux->requires_simd_context &&
 		    env->prog->type != BPF_PROG_TYPE_XDP) {
 			verbose(env, "SIMD is currently supported only for XDP programs\n");
 			ret = -EOPNOTSUPP;

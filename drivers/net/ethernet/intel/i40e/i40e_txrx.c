@@ -21,11 +21,6 @@
  *
  **/
 
-static bool daisy_fpu_napi = true;
-
-module_param(daisy_fpu_napi, bool, 0644);
-MODULE_PARM_DESC(daisy_fpu_napi,
-		                 "Enable DAISY kernel FPU management around NAPI RX");
 
 
 
@@ -2444,7 +2439,7 @@ static void i40e_consume_xdp_buff(struct i40e_ring *rx_ring,
  * Returns amount of work completed
  **/
 static int i40e_clean_rx_irq(struct i40e_ring *rx_ring, int budget,
-			     unsigned int *rx_cleaned, bool fpu_active)
+			     unsigned int *rx_cleaned)
 {
 	unsigned int total_rx_bytes = 0, total_rx_packets = 0;
 	u16 cleaned_count = I40E_DESC_UNUSED(rx_ring);
@@ -2539,10 +2534,7 @@ static int i40e_clean_rx_irq(struct i40e_ring *rx_ring, int budget,
 		if (neop)
 			continue;
 
-        if (unlikely(xdp_prog && !fpu_active))
-                xdp_res = I40E_XDP_CONSUMED;
-        else
-                xdp_res = i40e_run_xdp(rx_ring, xdp, xdp_prog);
+		xdp_res = i40e_run_xdp(rx_ring, xdp, xdp_prog);
 
 		if (xdp_res) {
 			xdp_xmit |= xdp_res & (I40E_XDP_TX | I40E_XDP_REDIR);
@@ -2766,7 +2758,6 @@ int i40e_napi_poll(struct napi_struct *napi, int budget)
         bool arm_wb = false;
         int budget_per_ring;
         int work_done = 0;
-        bool fpu_active = false;
 
         if (test_bit(__I40E_VSI_DOWN, vsi->state)) {
                 napi_complete(napi);
@@ -2776,7 +2767,6 @@ int i40e_napi_poll(struct napi_struct *napi, int budget)
         /*
          * TX cleaning.
          *
-         * Non serve tenere attiva la FPU qui:
          * il programma XDP RX non viene eseguito in questa parte.
          */
         i40e_for_each_ring(ring, q_vector->tx) {
@@ -2795,7 +2785,6 @@ int i40e_napi_poll(struct napi_struct *napi, int budget)
 
         /*
          * Netpoll con budget 0: nessun processing RX/XDP.
-         * Quindi non serve kernel_fpu_begin().
          */
         if (budget <= 0)
                 goto tx_only;
@@ -2808,34 +2797,16 @@ int i40e_napi_poll(struct napi_struct *napi, int budget)
         else
                 budget_per_ring = budget;
 
-        /*
-         * DAISY:
-         * SIMD/FPU context management at NAPI RX granularity.
-         *
-         * XDP programs are executed from the RX cleaning path,
-         * therefore the FPU context is enabled once around the
-         * whole RX portion of this NAPI poll.
-         */
-       if (daisy_fpu_napi) {
-        if (unlikely(!irq_fpu_usable())) {
-                pr_warn_once("DAISY_I40E: FPU not usable in NAPI RX path\n");
-        } else {
-                kernel_fpu_begin();
-                fpu_active = true;
-        }
-	}
 
        i40e_for_each_ring(ring, q_vector->rx) {
             int cleaned = ring->xsk_pool ?
                           i40e_clean_rx_irq_zc(
                                   ring,
-                                  budget_per_ring,
-                                  fpu_active) :
+                                  budget_per_ring) :
                           i40e_clean_rx_irq(
                                   ring,
                                   budget_per_ring,
-                                  &rx_cleaned,
-                                  fpu_active);
+                                  &rx_cleaned);
 
         work_done += cleaned;
 
@@ -2844,16 +2815,6 @@ int i40e_napi_poll(struct napi_struct *napi, int budget)
     }
 
 
-       /*
-         * IMPORTANT:
-         * close the FPU context immediately after RX/XDP.
-         *
-         * After this point the function is free to take any
-         * return path without leaking the kernel FPU state.
-         */
-                if (fpu_active) {
-                kernel_fpu_end();
-        }
         if (!i40e_enabled_xdp_vsi(vsi))
                 trace_i40e_napi_poll(napi, q_vector,
                                      budget, budget_per_ring,

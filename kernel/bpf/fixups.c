@@ -1114,6 +1114,8 @@ static int jit_subprogs(struct bpf_verifier_env *env)
 		func[i]->aux->main_prog_aux = prog->aux;
 		/* Conservatively inherit the whole-program requirement. */
 		func[i]->aux->uses_simd = prog->aux->uses_simd;
+		func[i]->aux->requires_simd_context =
+			prog->aux->requires_simd_context;
 
 		for (j = 0; j < prog->aux->size_poke_tab; j++) {
 			struct bpf_jit_poke_descriptor *poke;

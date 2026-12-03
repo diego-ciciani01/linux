@@ -80,6 +80,9 @@
 #define KF_ARENA_ARG2   (1 << 15) /* kfunc takes an arena pointer as its second argument */
 #define KF_IMPLICIT_ARGS (1 << 16) /* kfunc has implicit arguments supplied by the verifier */
 
+/* Kfunc requires BPF-managed SIMD context ownership. */
+#define KF_SIMD_CONTEXT (1 << 17)
+
 /*
  * Tag marking a kernel function as a kfunc. This is meant to minimize the
  * amount of copy-paste that kfunc authors have to include for correctness so

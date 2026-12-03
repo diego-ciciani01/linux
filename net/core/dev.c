@@ -96,6 +96,7 @@
 #include <linux/skbuff.h>
 #include <linux/kthread.h>
 #include <linux/bpf.h>
+#include <linux/bpf_simd_context.h>
 #include <linux/bpf_trace.h>
 #include <net/net_namespace.h>
 #include <net/sock.h>
@@ -5461,6 +5462,10 @@ u32 bpf_prog_run_generic_xdp(struct sk_buff *skb, struct xdp_buff *xdp,
 	u32 metalen, act;
 	int off;
 
+	/* SIMD is currently restricted to native XDP. */
+	if (unlikely(xdp_prog->aux->requires_simd_context))
+		return XDP_ABORTED;
+
 	/* The XDP program wants to see the packet starting at the MAC
 	 * header.
 	 */
@@ -7726,7 +7731,15 @@ static int __napi_poll(struct napi_struct *n, bool *repoll)
 	 */
 	work = 0;
 	if (napi_is_scheduled(n)) {
+		bool simd_scope;
+
+		simd_scope = bpf_simd_scope_enter(n);
+
 		work = n->poll(n, weight);
+
+		if (simd_scope)
+			bpf_simd_scope_exit(n);
+
 		trace_napi_poll(n, work, weight);
 
 		xdp_do_check_flushed(n);
@@ -10321,6 +10334,14 @@ static int dev_xdp_install(struct net_device *dev, enum bpf_xdp_mode mode,
 	int err;
 
 	netdev_assert_locked_ops_compat(dev);
+
+	if (prog && prog->aux->requires_simd_context &&
+	    (!IS_ENABLED(CONFIG_BPF_SIMD_CONTEXT) ||
+	     mode != XDP_MODE_DRV)) {
+		NL_SET_ERR_MSG(extack,
+			       "SIMD programs require native XDP context management");
+		return -EOPNOTSUPP;
+	}
 
 	if (dev->cfg->hds_config == ETHTOOL_TCP_DATA_SPLIT_ENABLED &&
 	    prog && !prog->aux->xdp_has_frags) {
