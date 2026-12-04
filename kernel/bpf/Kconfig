@@ -55,6 +55,14 @@ config BPF_JIT
 	  /proc/sys/net/core/bpf_jit_harden   (optional)
 	  /proc/sys/net/core/bpf_jit_kallsyms (optional)
 
+config BPF_SIMD_PER_INVOCATION
+	bool "Acquire SIMD context per BPF invocation"
+	depends on BPF_SIMD_CONTEXT
+	default n
+	help
+	  Experimental baseline for comparing per-invocation FPU
+	  ownership with lazy ownership amortized across a NAPI poll.
+
 config BPF_SIMD_CONTEXT
 	bool "BPF SIMD context management"
 	depends on BPF_SYSCALL && BPF_JIT && NET

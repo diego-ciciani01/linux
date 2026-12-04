@@ -51,9 +51,17 @@ static __always_inline bool bpf_simd_exec_enter(void)
 	return true;
 }
 
+#ifdef CONFIG_BPF_SIMD_PER_INVOCATION
+void bpf_simd_exec_exit_per_invocation(void);
+#endif
+
 static __always_inline void bpf_simd_exec_exit(void)
 {
+#ifdef CONFIG_BPF_SIMD_PER_INVOCATION
+	bpf_simd_exec_exit_per_invocation();
+#else
 	this_cpu_ptr(&bpf_simd_ctx)->executing = false;
+#endif
 }
 
 #else

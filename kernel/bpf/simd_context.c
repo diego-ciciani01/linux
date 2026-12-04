@@ -53,6 +53,27 @@ bool bpf_simd_exec_enter_slow(void)
 }
 EXPORT_SYMBOL_GPL(bpf_simd_exec_enter_slow);
 
+#ifdef CONFIG_BPF_SIMD_PER_INVOCATION
+void bpf_simd_exec_exit_per_invocation(void)
+{
+	struct bpf_simd_context *ctx;
+
+	ctx = this_cpu_ptr(&bpf_simd_ctx);
+
+	if (WARN_ON_ONCE(!ctx->scope ||
+			 !ctx->active ||
+			 !ctx->executing))
+		return;
+
+	ctx->executing = false;
+	ctx->active = false;
+
+	kernel_fpu_end();
+}
+EXPORT_SYMBOL_GPL(bpf_simd_exec_exit_per_invocation);
+#endif
+
+
 void bpf_simd_scope_exit(const struct napi_struct *napi)
 {
 	struct bpf_simd_context *ctx;
