@@ -696,7 +696,8 @@ static __always_inline u32 bpf_prog_run_xdp(const struct bpf_prog *prog,
 	 */
 	u32 act;
 
-	if (unlikely(prog->aux->requires_simd_context)) {
+	if (IS_ENABLED(CONFIG_BPF_SIMD_CONTEXT) &&
+	    unlikely(prog->aux->requires_simd_context)) {
 		if (!bpf_simd_exec_enter())
 			return XDP_ABORTED;
 
