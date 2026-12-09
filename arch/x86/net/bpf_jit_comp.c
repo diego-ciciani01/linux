@@ -1815,10 +1815,11 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 		break;
 		/* ----------------------------- VPBROADCASTD ------------------------ */
 	case BPF_SIMD_OP_BROADCAST32:
+	case BPF_SIMD_OP_BROADCAST64:
 		x86_op = 0x7C;
 		mm = 2;              /* 0F 38 */
 		pp = 1;              /* 66 */
-		w = 0;               /* D = 32 bit */
+		w = (sub_op == BPF_SIMD_OP_BROADCAST64);
 
 		reg_val = dst;       /* ZMM destination */
 		rm_val = bpf2x86[src];
@@ -1876,7 +1877,8 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 	sub_op == BPF_SIMD_OP_SHUFFLE32_GROUP4  ||  /* shuffle */
 	sub_op == BPF_SIMD_OP_LOAD  ||  /* load */
 	sub_op == BPF_SIMD_OP_STORE  ||  /* store */
-	sub_op == BPF_SIMD_OP_BROADCAST32 ||  /* broadcast */
+	sub_op == BPF_SIMD_OP_BROADCAST32 ||
+	sub_op == BPF_SIMD_OP_BROADCAST64 ||  /* broadcast */
 	sub_op == BPF_SIMD_OP_MOV;    /* register move */
 
   u8 vvvv = vvvv_unused ? 0x0Fu : (~v_reg & 0x0Fu);

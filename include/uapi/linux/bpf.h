@@ -1023,7 +1023,8 @@ enum bpf_simd_opcode {
 	BPF_SIMD_OP_MOV             = 11,
 	BPF_SIMD_OP_MUL64_3         = 12,
 	BPF_SIMD_OP_AND             = 13,
-	__BPF_SIMD_OP_MAX           = 14,
+	BPF_SIMD_OP_BROADCAST64     = 14,
+	__BPF_SIMD_OP_MAX           = 15,
 };
 
 enum bpf_map_type {

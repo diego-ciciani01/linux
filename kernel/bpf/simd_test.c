@@ -112,6 +112,7 @@ static void simd_desc_masks_test(struct kunit *test)
 		{ BPF_SIMD_OP_MADD52_LO,       0xE, 0x8, 0x0 },
 		{ BPF_SIMD_OP_ADD64,           0xA, 0x8, 0x0 },
 		{ BPF_SIMD_OP_BROADCAST32,     0x0, 0x8, 0x2 },
+		{ BPF_SIMD_OP_BROADCAST64,     0x0, 0x8, 0x2 },
 		{ BPF_SIMD_OP_MOV,             0x2, 0x8, 0x0 },
 		{ BPF_SIMD_OP_MUL64_3,         0x6, 0x8, 0x0 },
 		{ BPF_SIMD_OP_AND,             0xA, 0x8, 0x0 },

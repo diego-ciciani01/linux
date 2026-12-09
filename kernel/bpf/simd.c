@@ -123,6 +123,14 @@ static const struct bpf_simd_insn_desc bpf_simd_descs[__BPF_SIMD_OP_MAX] = {
 			BPF_SIMD_OPERAND_NONE,
 			32),
 
+	[BPF_SIMD_OP_BROADCAST64] =
+		SIMD_ALU_DESC("broadcast64",
+			BPF_SIMD_CAP_BASE,
+			BPF_SIMD_OPERAND_VREG_WRITE,
+			BPF_SIMD_OPERAND_SCALAR_READ,
+			BPF_SIMD_OPERAND_NONE,
+			64),
+
 	/* Core: memory operations. */
 
 	[BPF_SIMD_OP_LOAD] =
