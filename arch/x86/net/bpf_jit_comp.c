@@ -1712,8 +1712,6 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 	bool is_mem = false;
 	bool has_imm8 = false;
 	u8 imm8 = 0;
-
-
 	switch(sub_op){
 		/* ---------------------- VPADD ------------------------- */
 	case BPF_SIMD_OP_ADD32:
@@ -1841,7 +1839,6 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 		break;
 
 	case BPF_SIMD_OP_MUL64_3:
-
 		x86_op = 0x40;
 		mm     = 2;
 		pp     = 1;
@@ -1849,7 +1846,6 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 		reg_val = dst;       /* EVEX ModRM.reg : destination */
 		v_reg   = src;       /* EVEX.vvvv      : source1 */
 		rm_val  = off & 0xf; /* ModRM.r/m       : source2 */
-
 		break;
 		/*---------------------------  VPANDD: zmm_dst = zmm_dst & zmm_src -------------- */
 	case BPF_SIMD_OP_AND:
