@@ -5,6 +5,7 @@
  * Copyright (C) 2011-2013 Eric Dumazet (eric.dumazet@gmail.com)
  * Copyright (c) 2011-2014 PLUMgrid, http://plumgrid.com
  */
+#include <linux/moduleparam.h>
 #include <linux/netdevice.h>
 #include <linux/filter.h>
 #include <linux/if_vlan.h>
@@ -327,6 +328,85 @@ int bpf_arch_text_invalidate(void *dst, size_t len)
 	return IS_ERR_OR_NULL(text_poke_set(dst, 0xcc, len));
 }
 
+/* Experimental. Sample once per compilation, including all sizing passes. */
+static bool vela_rol64;
+module_param_named(vela_rol64, vela_rol64, bool, 0600);
+
+/* Only straight-line, known operations until the scratch is overwritten. */
+static bool vela_tmp_dead(const struct bpf_insn *p, int n, int t)
+{
+	int j;
+
+	for (j = 0; j < n && j < 16; j++, p++) {
+		if (p->code == (BPF_LD | BPF_DW | BPF_IMM)) {
+			if (j + 1 >= n || p->src_reg || p->off || p[1].code)
+				return false;
+			if (p->dst_reg == t)
+				return true;
+			j++;
+			p++;
+			continue;
+		}
+		if (p->src_reg == t)
+			return false;
+		if (p->code == (BPF_ALU64 | BPF_MOV | BPF_X) && !p->off && !p->imm) {
+			if (p->dst_reg == t)
+				return true;
+			continue;
+		}
+		if (p->dst_reg == t)
+			return false;
+		switch (p->code) {
+		case BPF_ALU64 | BPF_MUL | BPF_X:
+		case BPF_ALU64 | BPF_ADD | BPF_X:
+		case BPF_ALU64 | BPF_RSH | BPF_K:
+		case BPF_ALU64 | BPF_LSH | BPF_K:
+		case BPF_ALU64 | BPF_OR | BPF_X:
+		case BPF_STX | BPF_MEM | BPF_DW:
+		case BPF_STX | BPF_MEM | BPF_W:
+			break;
+		default:
+			return false;
+		}
+	}
+	return false;
+}
+
+/* Verified XDP bytecode. Match t = d; t >>= 64-k; d <<= k; d |= t. */
+static bool vela_rol64_match(const struct bpf_insn *p, int at, int n)
+{
+	int j, t = p->dst_reg, d = p->src_reg;
+
+	if (n > 1024 || n - at < 5 || t == d || t > BPF_REG_9 || d > BPF_REG_9 ||
+	    p->code != (BPF_ALU64 | BPF_MOV | BPF_X) || p->off || p->imm ||
+	    p[1].code != (BPF_ALU64 | BPF_RSH | BPF_K) ||
+	    p[1].dst_reg != t || p[1].src_reg || p[1].off ||
+	    p[2].code != (BPF_ALU64 | BPF_LSH | BPF_K) ||
+	    p[2].dst_reg != d || p[2].src_reg || p[2].off ||
+	    p[2].imm < 1 || p[2].imm > 63 || p[1].imm != 64 - p[2].imm ||
+	    p[3].code != (BPF_ALU64 | BPF_OR | BPF_X) ||
+	    p[3].dst_reg != d || p[3].src_reg != t || p[3].off || p[3].imm ||
+	    !vela_tmp_dead(p + 4, n - at - 4, t))
+		return false;
+
+	/* Reject calls, nonstandard jumps and entries into the three inner slots. */
+	for (j = 0, p -= at; j < n; j++, p++) {
+		int target = j + 1 + p->off;
+
+		if (BPF_CLASS(p->code) != BPF_JMP && BPF_CLASS(p->code) != BPF_JMP32)
+			continue;
+		if (p->code == (BPF_JMP | BPF_EXIT))
+			continue;
+		if (p->code != (BPF_JMP | BPF_JA) &&
+		    (BPF_OP(p->code) < BPF_JEQ || BPF_OP(p->code) > BPF_JSLE ||
+		     BPF_OP(p->code) == BPF_CALL || BPF_OP(p->code) == BPF_EXIT))
+			return false;
+		if (target < 0 || target >= n || (target > at && target < at + 4))
+			return false;
+	}
+	return true;
+}
+
 struct jit_context {
 	int cleanup_addr; /* Epilogue code offset */
 
@@ -337,6 +417,7 @@ struct jit_context {
 	 */
 	int tail_call_direct_label;
 	int tail_call_indirect_label;
+	bool vela_rol64;
 };
 
 /* Maximum number of bytes emitted while JITing one eBPF insn */
@@ -1946,6 +2027,7 @@ static u8 *emit_simd_alu(u8 opcode, u8 dst, u8 src, s32 sub_op, s16 off, u8 *pro
 static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *addrs, u8 *image,
 		  u8 *rw_image, int oldproglen, struct jit_context *ctx, bool jmp_padding)
 {
+	int vela_skip = 0;
 	bool tail_call_reachable = bpf_prog->aux->tail_call_reachable;
 	struct bpf_insn *insn = bpf_prog->insnsi;
 	bool callee_regs_used[4] = {};
@@ -2103,6 +2185,19 @@ static int do_jit(struct bpf_verifier_env *env, struct bpf_prog *bpf_prog, int *
 			EMIT_ENDBR();
 
 		ip = image + addrs[i - 1] + (prog - temp);
+
+		/* Preserve per-slot addrs and the normal final-pass checks. */
+		if (vela_skip) {
+			vela_skip--;
+			goto vela_emit_done;
+		}
+		if (ctx->vela_rol64 && insn->code == (BPF_ALU64 | BPF_MOV | BPF_X) &&
+		    vela_rol64_match(insn, i - 1, insn_cnt)) {
+			EMIT4(add_1mod(0x48, insn->src_reg), 0xc1,
+			      add_1reg(0xc0, insn->src_reg), insn[2].imm);
+			vela_skip = 3;
+			goto vela_emit_done;
+		}
 
 		switch (insn->code) {
 			/* ALU */
@@ -3299,6 +3394,7 @@ emit_jmp:
 			return -EINVAL;
 		}
 
+vela_emit_done:
 		ilen = prog - temp;
 		if (ilen > BPF_MAX_INSN_SIZE) {
 			pr_err("bpf_jit: fatal insn size error\n");
@@ -4320,6 +4416,7 @@ struct bpf_prog *bpf_int_jit_compile(struct bpf_verifier_env *env, struct bpf_pr
 		addrs[i] = proglen;
 	}
 	ctx.cleanup_addr = proglen;
+	ctx.vela_rol64 = prog->type == BPF_PROG_TYPE_XDP && READ_ONCE(vela_rol64);
 skip_init_addrs:
 
 	/*
